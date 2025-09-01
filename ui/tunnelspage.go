@@ -6,7 +6,7 @@
 package ui
 
 import (
-	"archive/zip"
+	"github.com/alexmullins/zip"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +20,7 @@ import (
 	"golang.zx2c4.com/wireguard/windows/conf"
 	"golang.zx2c4.com/wireguard/windows/l18n"
 	"golang.zx2c4.com/wireguard/windows/manager"
+	
 )
 
 type TunnelsPage struct {
@@ -305,16 +306,25 @@ func (tp *TunnelsPage) importFiles(paths []string) {
 				}
 				unparsedConfigs = append(unparsedConfigs, unparsedConfig{Name: strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), Config: string(textConfig)})
 			case ".zip":
-				// 1 .conf + 1 error .zip edge case?
+				password, ok := runPasswordDialog(tp.Form(), l18n.Sprintf("Enter Password"), l18n.Sprintf("Please enter the password for the zip file:"))
+				if !ok {
+					continue
+				}
+
 				r, err := zip.OpenReader(path)
 				if err != nil {
 					lastErr = err
 					continue
 				}
+				defer r.Close()
 
 				for _, f := range r.File {
 					if strings.ToLower(filepath.Ext(f.Name)) != ".conf" {
 						continue
+					}
+
+					if f.IsEncrypted() {
+						f.SetPassword(password)
 					}
 
 					rc, err := f.Open()
@@ -330,8 +340,6 @@ func (tp *TunnelsPage) importFiles(paths []string) {
 					}
 					unparsedConfigs = append(unparsedConfigs, unparsedConfig{Name: strings.TrimSuffix(filepath.Base(f.Name), filepath.Ext(f.Name)), Config: string(textConfig)})
 				}
-
-				r.Close()
 			}
 		}
 
@@ -394,6 +402,8 @@ func (tp *TunnelsPage) importFiles(paths []string) {
 }
 
 func (tp *TunnelsPage) exportTunnels(filePath string) {
+	password, _ := runPasswordDialog(tp.Form(), l18n.Sprintf("Enter Password"), l18n.Sprintf("Please enter a password to encrypt the zip file (optional):"))
+
 	writeFileWithOverwriteHandling(tp.Form(), filePath, func(file *os.File) error {
 		writer := zip.NewWriter(file)
 
@@ -403,7 +413,12 @@ func (tp *TunnelsPage) exportTunnels(filePath string) {
 				return fmt.Errorf("onExportTunnels: tunnel.StoredConfig failed: %w", err)
 			}
 
-			w, err := writer.Create(tunnel.Name + ".conf")
+			var w io.Writer
+			if password != "" {
+				w, err = writer.Encrypt(tunnel.Name+".conf", password)
+			} else {
+				w, err = writer.Create(tunnel.Name + ".conf")
+			}
 			if err != nil {
 				return fmt.Errorf("onExportTunnels: writer.Create failed: %w", err)
 			}
@@ -604,3 +619,74 @@ func (tp *TunnelsPage) onSelectedTunnelsChanged() {
 		tp.fillerHandler = tp.onDelete
 	}
 }
+
+func runPasswordDialog(owner walk.Form, title, message string) (string, bool) {
+	var dlg *walk.Dialog
+	var edit *walk.LineEdit
+	var acceptPB, cancelPB *walk.PushButton
+	var dialogResult string
+
+	var err error
+	dlg, err = walk.NewDialog(owner)
+	if err != nil {
+		return "", false
+	}
+	dlg.SetTitle(title)
+	dlg.SetLayout(walk.NewVBoxLayout())
+
+	lbl, err := walk.NewLabel(dlg)
+	if err != nil {
+		return "", false
+	}
+	lbl.SetText(message)
+
+	edit, err = walk.NewLineEdit(dlg)
+	if err != nil {
+		return "", false
+	}
+	edit.SetPasswordMode(true)
+
+	buttonsComposite, err := walk.NewComposite(dlg)
+	if err != nil {
+		return "", false
+	}
+	buttonsComposite.SetLayout(walk.NewHBoxLayout())
+
+	if _, err := walk.NewHSpacer(buttonsComposite); err != nil {
+		return "", false
+	}
+
+	acceptPB, err = walk.NewPushButton(buttonsComposite)
+	if err != nil {
+		return "", false
+	}
+	acceptPB.SetText("OK")
+	acceptPB.Clicked().Attach(func() {
+		dialogResult = edit.Text()
+		dlg.Accept()
+	})
+
+	cancelPB, err = walk.NewPushButton(buttonsComposite)
+	if err != nil {
+		return "", false
+	}
+	cancelPB.SetText("Cancel")
+	cancelPB.Clicked().Attach(func() {
+		dlg.Cancel()
+	})
+
+	dlg.SetDefaultButton(acceptPB)
+	dlg.SetCancelButton(cancelPB)
+
+	dlg.SetClientSize(walk.Size{Width: 300, Height: 150})
+
+	if dlg.Run() == walk.DlgCmdOK {
+		return dialogResult, true
+	}
+
+	return "", false
+}
+
+
+
+

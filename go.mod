@@ -3,6 +3,7 @@ module golang.zx2c4.com/wireguard/windows
 go 1.20
 
 require (
+	github.com/alexmullins/zip v0.0.0-20180717182244-4affb64b04d0
 	github.com/lxn/walk v0.0.0-20210112085537-c389da54e794
 	github.com/lxn/win v0.0.0-20210218163916-a377121e959e
 	golang.org/x/crypto v0.0.0-20220315160706-3147a52a75dd
